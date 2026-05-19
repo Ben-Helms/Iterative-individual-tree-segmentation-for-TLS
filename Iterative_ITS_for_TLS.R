@@ -121,58 +121,38 @@ for (file_path in files) {
   # Calculate plot-level initial inventory metrics via spanner 
   tree_metrics <- process_tree_data(treeData = inventory, segmentedLAS = Individual_Tree_Seg, return_sf = FALSE)
 
-  # Standardize all metric names for consistency and remove saplings before flagging
-  tree_metrics <- tree_metrics %>%
-    mutate(
-      CW.m. = 2 * sqrt(crown_area / pi),
-      HT.m. = height, 
-      DBH.m. = diameter, 
-      CBH.m. = crown_base_height, 
-      `Ht-DBH_ratio` = HT.m./DBH.m., 
-      `CW-DBH_ratio` = CW.m./DBH.m.  
-    ) %>%
-    # Remove trees that don't meet inventory criteria
-    filter(HT.m. >= 1.37) %>%
-    filter(DBH.m. >= 0.127) %>%
-    dplyr::select(TreeID, HT.m., DBH.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`)
-
-  # Talley the initial tree segmentation to compare improvements after resegmentation
-  initial_segmented_count <- nrow(tree_metrics)
-
-  # Create initial_tree_metrics data frame, calculate flags, and assign Segmentation_Attempt = 0
+  # Remove saplings before flagging, standardize all metric names for consistency, and create initial_tree_metrics data frame, calculate flags, and assign Segmentation_Attempt = 0
   initial_tree_metrics <- tree_metrics %>%
-    mutate(
-      `Ht-DBH_Quant` = ecdf_HT_DBH(`Ht-DBH_ratio`),
-      `CW-DBH_Quant` = ecdf_CW_DBH(`CW-DBH_ratio`),
-      flag = `Ht-DBH_ratio` < Tenth_percent_threshold_HT_DBH |
-        `Ht-DBH_ratio` > Nintyth_percent_threshold_HT_DBH |
-        `CW-DBH_ratio` < Tenth_percent_threshold_CW_DBH |
-        `CW-DBH_ratio` > Nintyth_percent_threshold_CW_DBH,
-      Segmentation_Attempt = 0
-    ) %>%
-    rename("treeID" = "TreeID")
-  
-  # Record Attempt 0 in the intermediate metrics list
-  initial_list_entry <- initial_tree_metrics %>%
-    mutate(
-      "Plot Name" = plot_name,
-      "Attempt" = 0,
-      "Status" = "Initial Segmentation"
-    ) %>%
-    dplyr::select("Plot Name", "Attempt", "Status", "treeID", "HT.m.", "DBH.m.", "CBH.m.", "CW.m.",
-           "Ht-DBH_ratio", "CW-DBH_ratio", "flag", "Ht-DBH_Quant", "CW-DBH_Quant", "Segmentation_Attempt")
+      filter(height >= 1.37) %>%
+      filter(diameter >= 0.127) %>%
+      mutate(
+        Attempt = 0,
+        Status = "Initial Segmentation",
+        CW.m. = 2 * sqrt(crown_area / pi),
+        `Ht-DBH_ratio` = HT.m./DBH.m., 
+        `CW-DBH_ratio` = CW.m./DBH.m.,
+        `Ht-DBH_Quant` = ecdf_HT_DBH(`Ht-DBH_ratio`),
+        `CW-DBH_Quant `= ecdf_CW_DBH(`CW-DBH_ratio`),
+        flag = Ht-DBH_ratio < Tenth_percent_threshold_HT_DBH |
+          Ht-DBH_ratio > Nintyth_percent_threshold_HT_DBH |
+          CW-DBH_ratio < Tenth_percent_threshold_CW_DBH |
+          CW-DBH_ratio > Nintyth_percent_threshold_CW_DBH,
+        Segmentation_Attempt = 0) %>%
+      rename("treeID" = "TreeID",  
+             "Plot Name" = plot_name,
+             HT.m. = height, 
+             DBH.m. = diameter, 
+             CBH.m. = crown_base_height) 
 
-  All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(initial_list_entry))
+
+  All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(initial_tree_metrics))
 
   # Split the initial trees for re-segmentation of flagged trees
-  good_trees_initial <- initial_tree_metrics %>%
+  final_tree_metrics <- initial_tree_metrics %>%
     filter(flag == FALSE)
 
   current_tree_metrics_to_process <- initial_tree_metrics %>%
     filter(flag == TRUE) # Only flagged trees proceed into the re-segmentation while loop
-
-  # Add good trees to the final tree list
-  final_tree_metrics <- good_trees_initial
 
   # Use the initial segmented LAS for re-segmentation.
   current_segmentedLAS <- Individual_Tree_Seg
@@ -287,22 +267,14 @@ for (file_path in files) {
     segmentedLAS_flagged_new <- filter_poi(segmentedLAS_flagged_new, treeID %in% inventory_flagged$TreeID)
     
     # Process plot-level inventory metrics via spanner and clean/rename columns
-    tree_metrics_flagged_new <- process_tree_data(treeData = inventory_flagged, segmentedLAS = segmentedLAS_flagged_new, return_sf = FALSE) %>%
+    current_tree_metrics_to_process <- process_tree_data(treeData = inventory_flagged, segmentedLAS = segmentedLAS_flagged_new, return_sf = FALSE) %>%
       mutate(
         CW.m. = 2 * sqrt(crown_area / pi),
         HT.m. = height,
         DBH.m. = diameter,
         CBH.m. = crown_base_height,
         `Ht-DBH_ratio` = HT.m./DBH.m.,
-        `CW-DBH_ratio` = CW.m./DBH.m.
-      ) %>%
-      filter(HT.m. >= 1.37) %>%
-      filter(DBH.m. >= .127) %>%
-      dplyr::select(TreeID, HT.m., DBH.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`)
-
-    # Re-flag the resegmented metrics for the next round's segmentation attempt
-    current_tree_metrics_to_process <- tree_metrics_flagged_new %>%
-      mutate(
+        `CW-DBH_ratio` = CW.m./DBH.m.,
         `Ht-DBH_Quant` = ecdf_HT_DBH(`Ht-DBH_ratio`),
         `CW-DBH_Quant` = ecdf_CW_DBH(`CW-DBH_ratio`),
         flag = `Ht-DBH_ratio` < Tenth_percent_threshold_HT_DBH |
@@ -311,7 +283,10 @@ for (file_path in files) {
           `CW-DBH_ratio` > Nintyth_percent_threshold_CW_DBH,
         Segmentation_Attempt = attempt
       ) %>%
-      rename("treeID" = "TreeID")
+      filter(HT.m. >= 1.37) %>%
+      filter(DBH.m. >= .127) %>%
+      dplyr::select(TreeID, HT.m., DBH.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`) %>%
+     rename("treeID" = "TreeID")
 
     # Combine all trees evaluated in this attempt (both good & flagged) with the finalized trees
     full_tally_for_log <- bind_rows(final_tree_metrics, current_tree_metrics_to_process) %>%
@@ -319,11 +294,8 @@ for (file_path in files) {
         "Plot Name" = plot_name,
         "Attempt" = attempt,
         "Status" = paste0("Attempt ", Segmentation_Attempt, " Result")
-      )
-
-    # Create the log entry based on the full tally
-    iteration_log_entry_df <- full_tally_for_log %>%
-      dplyr::select(
+      ) %>%
+    dplyr::select(
         "Plot Name", "Attempt", "Status", "treeID", "HT.m.", "DBH.m.", "CBH.m.", "CW.m.",
         "Ht-DBH_ratio", "CW-DBH_ratio", "flag", "Ht-DBH_Quant", "CW-DBH_Quant", "Segmentation_Attempt"
       )
@@ -331,7 +303,7 @@ for (file_path in files) {
     # ----------------------------------------------------------------------
 
     # Append the iteration data frame to the master list
-    All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(iteration_log_entry_df))
+    All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(full_tally_for_log))
 
     # Update the segmented LAS data for the next round of segmentation 
     current_segmentedLAS <- segmentedLAS_flagged_new
