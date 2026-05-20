@@ -5,14 +5,11 @@
 #==========================================================================================#
 
 # Load Packages 
-library(dplyr)
-library(lidR)
-library(spanner)
-library(sf)
+source("package_setup.R")
 
 # Set Directories  
-inDir <- "D:/Input"# Add input filepath with las files
-outDir <- "D:/Input" # Add output filepath for tree data 
+inDir <- "E:/Input" # Add input filepath with las files
+outDir <- "treeData" # Add output filepath for tree data 
 
 # Get List of LAS Files  
 files <- list.files(pattern = ".las", path = inDir, full.names = TRUE)
