@@ -5,11 +5,14 @@
 #==========================================================================================#
 
 # Load Packages 
-source("package_setup.R")
+library(dplyr)
+library(lidR)
+library(spanner)
+library(sf)
 
 # Set Directories  
-inDir <- "scanInput" # Add input filepath with las files
-outDir <- "treeData" # Add output filepath for tree data 
+inDir <- "D:/Input"# Add input filepath with las files
+outDir <- "D:/Input" # Add output filepath for tree data 
 
 # Get List of LAS Files  
 files <- list.files(pattern = ".las", path = inDir, full.names = TRUE)
@@ -22,25 +25,18 @@ Tree_metrics <- data.frame()
 All_Intermediate_Metrics_List <- list()
 
 # Build empirical cumulative distribution function for height-DBH ratio
-FIA_predictions <- read.csv("./FIA_data/FIA_Prediction_Data.csv") # found in the RProject. Can use your own data if desired
-
-# Calculate height/DBH allometry from FIA trees 
-FIA_predictions <- FIA_predictions %>%
-  mutate (DBH.m. = DIA*0.0254,
-          HT_DBH_Ratio = HT.m./DBH.m.)
+FIA_predictions <- read.csv("D:/Input/FIA_Prediction_Data.csv") %>% # found in the RProject. Can use your own data if desired
+  mutate(
+    DBH.m. = DIA*0.0254,
+    HT_DBH_Ratio = HT.m./DBH.m.,
+    CW.m. = case_when(
+      SPCD == 122 ~ (2.3089 + 1.1388 * DIA - 0.0089 * DIA^2)*0.3048,
+      SPCD == 202 ~ (5.7753 + 1.0639 * DIA - 0.0109 * DIA^2)*0.3048),
+    CW_DBH_Ratio = CW.m./DBH.m.) 
 
 # Build height-DBH ECDF
 ecdf_HT_DBH <- ecdf(FIA_predictions$HT_DBH_Ratio)
 plot(ecdf_HT_DBH)
-
-# Calculate CW/DBH allometries from Bechtold (2004)
-FIA_predictions <- FIA_predictions %>%
-  mutate(
-    CW.m. = case_when(
-      SPCD == 122 ~ (2.3089 + 1.1388 * DIA - 0.0089 * DIA^2)*0.3048,
-      SPCD == 202 ~ (5.7753 + 1.0639 * DIA - 0.0109 * DIA^2)*0.3048
-    )) %>%
-  mutate(CW_DBH_Ratio = CW.m./DBH.m.)
 
 # Build CW-DBH ECDF
 ecdf_CW_DBH <- ecdf(FIA_predictions$CW_DBH_Ratio)
@@ -56,11 +52,11 @@ Nintyth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs
 
 # Start tree extraction for loop 
 for (file_path in files) {
-
+  
   # Extract plot name, will need to change given your plot names
   plot_name <- tools::file_path_sans_ext(basename(file_path))
   plot_name <- sub("_C_\\d+.*$", "", plot_name) # subject to change depening on plot name
-
+  
   # Read LAS file
   las <- readTLS(file_path)
   
@@ -73,7 +69,7 @@ for (file_path in files) {
   las_norm <- normalize_height(las_thin, tin())
   las_norm <- classify_noise(las_norm, ivf(0.25, 3))
   las_norm <- filter_poi(las_norm, Classification != LASNOISE)
-
+  
   # Initial inventory/segmentation - get tree locations and radii via spanner
   inventory <- get_raster_eigen_treelocs(
     las = las_norm,
@@ -94,7 +90,7 @@ for (file_path in files) {
     conf = 0.99,
     max_angle = 20
   )
-
+  
   # Segment individual trees via spanner
   segmentedLAS <- segment_graph(
     las = las_norm,
@@ -107,12 +103,12 @@ for (file_path in files) {
     subsample.graph = 0.1,
     return.dense = FALSE
   )
-
+  
   # Filter trees within plot radius (11.34m)
   inventory <- inventory %>% 
-  mutate(dist.m. = sqrt(st_coordinates(.)[, "X"]^2 + st_coordinates(.)[, "Y"]^2)) %>%
-  filter(dist.m. <= 11.34)
-
+    mutate(dist.m. = sqrt(st_coordinates(.)[, "X"]^2 + st_coordinates(.)[, "Y"]^2)) %>%
+    filter(dist.m. <= 11.34)
+  
   # Ensure treeIDs match between inventory and segmented LAS
   Individual_Tree_Seg <- filter_poi(segmentedLAS, treeID %in% inventory$TreeID)
   inventory <- inventory %>%
@@ -120,40 +116,39 @@ for (file_path in files) {
   
   # Calculate plot-level initial inventory metrics via spanner 
   tree_metrics <- process_tree_data(treeData = inventory, segmentedLAS = Individual_Tree_Seg, return_sf = FALSE)
-
-  # Remove saplings before flagging, standardize all metric names for consistency, and create initial_tree_metrics data frame, calculate flags, and assign Segmentation_Attempt = 0
+  
+  # Remove saplings before flagging, standardize all metric names for consistency, and create initial_tree_metrics data frame, calculate flags, and assign Attempt = 0
   initial_tree_metrics <- tree_metrics %>%
-      filter(height >= 1.37) %>%
-      filter(diameter >= 0.127) %>%
-      mutate(
-        Attempt = 0,
-        Status = "Initial Segmentation",
-        CW.m. = 2 * sqrt(crown_area / pi),
-        `Ht-DBH_ratio` = HT.m./DBH.m., 
-        `CW-DBH_ratio` = CW.m./DBH.m.,
-        `Ht-DBH_Quant` = ecdf_HT_DBH(`Ht-DBH_ratio`),
-        `CW-DBH_Quant `= ecdf_CW_DBH(`CW-DBH_ratio`),
-        flag = Ht-DBH_ratio < Tenth_percent_threshold_HT_DBH |
-          Ht-DBH_ratio > Nintyth_percent_threshold_HT_DBH |
-          CW-DBH_ratio < Tenth_percent_threshold_CW_DBH |
-          CW-DBH_ratio > Nintyth_percent_threshold_CW_DBH,
-        Segmentation_Attempt = 0) %>%
-      rename("treeID" = "TreeID",  
-             "Plot Name" = plot_name,
-             HT.m. = height, 
-             DBH.m. = diameter, 
-             CBH.m. = crown_base_height) 
-
-
+    filter(height >= 1.37 & diameter >= 0.127) %>%
+    rename("treeID" = "TreeID",  
+           HT.m. = height, 
+           DBH.m. = diameter, 
+           CBH.m. = crown_base_height) %>%
+    mutate(
+      "Plot Name" = plot_name,
+      Attempt = 0,
+      CW.m. = 2 * sqrt(crown_area / pi),
+      `Ht-DBH_ratio` = HT.m./DBH.m., 
+      `CW-DBH_ratio` = CW.m./DBH.m.,
+      `Ht-DBH_Quant` = ecdf_HT_DBH(`Ht-DBH_ratio`),
+      `CW-DBH_Quant`= ecdf_CW_DBH(`CW-DBH_ratio`),
+      flag = `Ht-DBH_ratio` < Tenth_percent_threshold_HT_DBH |
+        `Ht-DBH_ratio` > Nintyth_percent_threshold_HT_DBH |
+        `CW-DBH_ratio` < Tenth_percent_threshold_CW_DBH |
+        `CW-DBH_ratio` > Nintyth_percent_threshold_CW_DBH) %>%
+    dplyr::select("treeID", "Plot Name", "flag", "Attempt", 
+                  "HT.m.", "DBH.m.", "CBH.m.", "CW.m.", "Ht-DBH_ratio", 
+                  "CW-DBH_ratio", "Ht-DBH_Quant", "CW-DBH_Quant")
+  
   All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(initial_tree_metrics))
-
+  
   # Split the initial trees for re-segmentation of flagged trees
   final_tree_metrics <- initial_tree_metrics %>%
     filter(flag == FALSE)
-
+  
   current_tree_metrics_to_process <- initial_tree_metrics %>%
     filter(flag == TRUE) # Only flagged trees proceed into the re-segmentation while loop
-
+  
   # Use the initial segmented LAS for re-segmentation.
   current_segmentedLAS <- Individual_Tree_Seg
   
@@ -162,13 +157,13 @@ for (file_path in files) {
   max_attempts <- 10
   attempt <- 1
   consecutive_failure_count <- 0
-
+  
   while(TRUE) {
-
+    
     # Separate Good and Flagged Trees from the current tree list
     good_trees_current_round <- current_tree_metrics_to_process %>%
       filter(flag == FALSE)
-
+    
     flagged_trees_next_round <- current_tree_metrics_to_process %>%
       filter(flag == TRUE)
     
@@ -181,60 +176,60 @@ for (file_path in files) {
     # Log/count flagged and good trees 
     num_flagged <- nrow(flagged_trees_next_round)
     num_good <- nrow(good_trees_current_round)
-
+    
     # Update consecutive failure count
     if (num_good == 0) {
       consecutive_failure_count <- consecutive_failure_count + 1
     } else {
       consecutive_failure_count <- 0
     }
-
+    
     # Initialize log status
-
+    
     # Define while loop stopping conditions
     # Stop condition A: No trees flagged
     if (num_flagged == 0) {
       break
     }
-
+    
     # Stop condition B: Tree list contains only flagged trees twice in a row. 
     if (consecutive_failure_count == 2) {
       cat(paste("Redundancy detected. >2 consecutive failures. Stopping.\n"))
       final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round)
       break
     }
-
+    
     # Stop condition C: 10 attempts reached
     if (attempt >= max_attempts) {
       cat(paste("Maximum attempts (", max_attempts, ") reached. Stopping.\n"))
       final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round)
       break
     }
-
+    
     # Filter las to only include flagged trees 
     las_to_resegment <- filter_poi(current_segmentedLAS, treeID %in% flagged_trees_next_round$treeID)
-
+    
     # Inventory/Segmentation - tryCatch is used to keep the for loop from stopping if no trees are found or if the point cloud is too thin to resegment
     inventory_flagged <-  tryCatch(
       {
         get_raster_eigen_treelocs(
-        las = las_to_resegment,
-        res = 0.05,
-        pt_spacing = 0.0254,
-        dens_threshold = .02,
-        neigh_sizes = c(0.333, 0.166, 0.5),
-        eigen_threshold = 0.6666,
-        grid_slice_min = 0.6666,
-        grid_slice_max = 2,
-        minimum_polygon_area = 0.025,
-        cylinder_fit_type = "ransac",
-        max_dia = 0.5,
-        SDvert = 0.25,
-        n_best = 25,
-        n_pts = 25,
-        inliers = 0.9,
-        conf = 0.99,
-        max_angle = 20)
+          las = las_to_resegment,
+          res = 0.05,
+          pt_spacing = 0.0254,
+          dens_threshold = .02,
+          neigh_sizes = c(0.333, 0.166, 0.5),
+          eigen_threshold = 0.6666,
+          grid_slice_min = 0.6666,
+          grid_slice_max = 2,
+          minimum_polygon_area = 0.025,
+          cylinder_fit_type = "ransac",
+          max_dia = 0.5,
+          SDvert = 0.25,
+          n_best = 25,
+          n_pts = 25,
+          inliers = 0.9,
+          conf = 0.99,
+          max_angle = 20)
       },
       error = function(e) {
         message("Segmentation fail for", plot_name)
@@ -247,7 +242,7 @@ for (file_path in files) {
       final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round) 
       break 
     }
-
+    
     # Segment Individual Trees
     segmentedLAS_flagged_new <- segment_graph(
       las = las_to_resegment,
@@ -281,36 +276,34 @@ for (file_path in files) {
           `Ht-DBH_ratio` > Nintyth_percent_threshold_HT_DBH |
           `CW-DBH_ratio` < Tenth_percent_threshold_CW_DBH |
           `CW-DBH_ratio` > Nintyth_percent_threshold_CW_DBH,
-        Segmentation_Attempt = attempt
+        Attempt = attempt
       ) %>%
       filter(HT.m. >= 1.37) %>%
       filter(DBH.m. >= .127) %>%
-      dplyr::select(TreeID, HT.m., DBH.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`) %>%
-     rename("treeID" = "TreeID")
-
+      rename("treeID" = "TreeID")
+    
     # Combine all trees evaluated in this attempt (both good & flagged) with the finalized trees
     full_tally_for_log <- bind_rows(final_tree_metrics, current_tree_metrics_to_process) %>%
       mutate(
         "Plot Name" = plot_name,
         "Attempt" = attempt,
-        "Status" = paste0("Attempt ", Segmentation_Attempt, " Result")
+        "Status" = paste0("Attempt ", " Result")
       ) %>%
-    dplyr::select(
+      dplyr::select(
         "Plot Name", "Attempt", "Status", "treeID", "HT.m.", "DBH.m.", "CBH.m.", "CW.m.",
-        "Ht-DBH_ratio", "CW-DBH_ratio", "flag", "Ht-DBH_Quant", "CW-DBH_Quant", "Segmentation_Attempt"
-      )
-
+        "Ht-DBH_ratio", "CW-DBH_ratio", "flag", "Ht-DBH_Quant", "CW-DBH_Quant")
+    
     # ----------------------------------------------------------------------
-
+    
     # Append the iteration data frame to the master list
     All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(full_tally_for_log))
-
+    
     # Update the segmented LAS data for the next round of segmentation 
     current_segmentedLAS <- segmentedLAS_flagged_new
-
+    
     # Add to the attempt counter for the next loop iteration
     attempt <- attempt + 1
-
+    
   } # End of while loop
   
   # Summarize and store individual tree metrics
@@ -321,14 +314,15 @@ for (file_path in files) {
              Y = st_coordinates(.)[, "Y"]) %>%
       st_drop_geometry()
     
-    Tree_metrics <- rbind(Tree_metrics, plot_summary) 
+    Tree_metrics <- rbind(Tree_metrics, plot_summary) %>%
+      dplyr::select(`Plot Name`, treeID, DBH.m., HT.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`, `Ht-DBH_Quant`, `CW-DBH_Quant`, flag, Attempt, X, Y)
     
   } else {
     message(paste("No trees found for plot:", plot_name, "after filtering. Skipping metrics calculation."))
   }
-
+  
   beepr::beep(sound = 1)
-
+  
 } # End of for the loop
 
 # Create the final and intermediate metrics data frame after the loop is complete
@@ -352,28 +346,28 @@ prep_data <- function(df) {
     mutate(Unique_treeID = row_number()) %>%
     relocate(Unique_treeID, .after = `Plot Name`) %>%
     ungroup() %>%
-    dplyr::select("Plot Name", "Unique_treeID", "flag", "Attempt", "Segmentation_Attempt", 
+    dplyr::select("Plot Name", "Unique_treeID", "flag", "Attempt", 
                   "HT.m.", "DBH.m.", "CBH.m.", "CW.m.", "Ht-DBH_ratio", 
                   "CW-DBH_ratio", "Ht-DBH_Quant", "CW-DBH_Quant", "X", "Y")
 }
 
 # --- USER SETTINGS ---
 # print the max number of segmentation attempts
-print(max(Master_Intermediate_Metrics$Segmentation_Attempt))
+print(max(Master_Intermediate_Metrics$Attempt))
 
 # define which attempts to download
-attempts_to_save <- c(0,1) # 0 is Initial. Add any numbers from 1-10.
+attempts_to_save <- c(0:max(Master_Intermediate_Metrics$Attempt)) # 0 is Initial. Add any numbers from 1-10.
 save_final <- TRUE             # Set to TRUE to save the final Tree_metrics
 # ---------------------
 
 # Save Final Metrics
 if(save_final) {
   final_out <- Tree_metrics %>%
-  group_by(`Plot Name`) %>% 
-  mutate(Unique_treeID = row_number()) %>% 
-  relocate(`Plot Name`, Unique_treeID) %>%
-  dplyr::select(-c("treeID")) %>%
-  ungroup()
+    group_by(`Plot Name`) %>% 
+    mutate(Unique_treeID = row_number()) %>% 
+    relocate(`Plot Name`, Unique_treeID) %>%
+    dplyr::select(-c("treeID")) %>%
+    ungroup()
   
   write.table(final_out, file.path(outDir, "Forest_Structure_Estimation_Output.csv"), row.names = FALSE, append = TRUE, sep = ",")
 }
@@ -388,7 +382,7 @@ for (i in attempts_to_save) {
     file_label <- if(i == 0) "Initial" else paste0("Attempt_", i)
     
     write.table(processed, 
-              file = file.path(outDir, paste0(file_label, "_Forest_Structure_Estimation.csv")), 
-              row.names = FALSE, append = TRUE, sep = ",")
+                file = file.path(outDir, paste0(file_label, "_Forest_Structure_Estimation.csv")), 
+                row.names = FALSE, append = TRUE, sep = ",")
   }
 }
