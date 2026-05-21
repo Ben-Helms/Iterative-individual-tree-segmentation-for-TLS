@@ -8,11 +8,15 @@
 source("package_setup.R")
 
 # Set Directories  
-inDir <- "E:/Input" # Add input filepath with las files
+inDir <- "scanInput" # Add input filepath with las files
 outDir <- "treeData" # Add output filepath for tree data 
 
 # Get List of LAS Files  
 files <- list.files(pattern = ".las", path = inDir, full.names = TRUE)
+
+# set plot size parameters. Defult is 1/10th acre 
+plotRadius <- 11.34
+clipRadius <- plotRadius + 5 # Clip the point cloud to a radius that is larger than the plot size to keep all crown points. 
 
 # Build data frames 
 # Data frame for final tree list
@@ -58,7 +62,7 @@ for (file_path in files) {
   las <- readTLS(file_path)
   
   # Clip, Thin, Classify Ground, Normalize, and Filter Noise
-  las <- clip_circle(las, x = 0, y = 0, radius = 15.00) # Clipped beyond the plot radius to avoid cutting tree crowns. 
+  las <- clip_circle(las, x = 0, y = 0, radius = clipRadius) # Clipped beyond the plot radius to avoid cutting tree crowns. 
   las_thin <- decimate_points(las, random_per_voxel(res = 1, n = 2500))
   las_thin <- classify_ground(las_thin, csf(sloop_smooth = FALSE, class_threshold = 0.1,
                                             cloth_resolution = 0.01, rigidness = 1L,
@@ -104,7 +108,7 @@ for (file_path in files) {
   # Filter trees within plot radius (11.34m)
   inventory <- inventory %>% 
     mutate(dist.m. = sqrt(st_coordinates(.)[, "X"]^2 + st_coordinates(.)[, "Y"]^2)) %>%
-    filter(dist.m. <= 11.34)
+    filter(dist.m. <= plotRadius)
   
   # Ensure treeIDs match between inventory and segmented LAS
   Individual_Tree_Seg <- filter_poi(segmentedLAS, treeID %in% inventory$TreeID)
@@ -140,7 +144,7 @@ for (file_path in files) {
   All_Intermediate_Metrics_List <- append(All_Intermediate_Metrics_List, list(initial_tree_metrics))
   
   # Split the initial trees for re-segmentation of flagged trees
-  final_tree_metrics <- initial_tree_metrics %>%
+  segmented_tree_list <- initial_tree_metrics %>%
     filter(flag == FALSE)
   
   current_tree_metrics_to_process <- initial_tree_metrics %>%
@@ -165,8 +169,8 @@ for (file_path in files) {
       filter(flag == TRUE)
     
     # Add Good trees to the final results
-    final_tree_metrics <- dplyr::bind_rows(
-      final_tree_metrics, 
+    segmented_tree_list <- dplyr::bind_rows(
+      segmented_tree_list, 
       good_trees_current_round
     )
     
@@ -192,14 +196,14 @@ for (file_path in files) {
     # Stop condition B: Tree list contains only flagged trees twice in a row. 
     if (consecutive_failure_count == 2) {
       cat(paste("Redundancy detected. >2 consecutive failures. Stopping.\n"))
-      final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round)
+      segmented_tree_list <- bind_rows(segmented_tree_list, flagged_trees_next_round)
       break
     }
     
     # Stop condition C: 10 attempts reached
     if (attempt >= max_attempts) {
       cat(paste("Maximum attempts (", max_attempts, ") reached. Stopping.\n"))
-      final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round)
+      segmented_tree_list <- bind_rows(segmented_tree_list, flagged_trees_next_round)
       break
     }
     
@@ -236,7 +240,7 @@ for (file_path in files) {
     
     if (is.null(inventory_flagged) || nrow(inventory_flagged) == 0) {
       message(paste("Resegmentation complete:", plot_name, "— No additonal trees found."))
-      final_tree_metrics <- bind_rows(final_tree_metrics, flagged_trees_next_round) 
+      segmented_tree_list <- bind_rows(segmented_tree_list, flagged_trees_next_round) 
       break 
     }
     
@@ -280,7 +284,7 @@ for (file_path in files) {
       rename("treeID" = "TreeID")
     
     # Combine all trees evaluated in this attempt (both good & flagged) with the finalized trees
-    full_tally_for_log <- bind_rows(final_tree_metrics, current_tree_metrics_to_process) %>%
+    full_tally_for_log <- bind_rows(segmented_tree_list, current_tree_metrics_to_process) %>%
       mutate(
         "Plot Name" = plot_name,
         "Attempt" = attempt,
@@ -303,15 +307,15 @@ for (file_path in files) {
     
   } # End of while loop
   
-  # Summarize and store individual tree metrics
-  if (nrow(final_tree_metrics) > 0) {
-    plot_summary <- final_tree_metrics %>%
+  # Store individual tree metrics
+  if (nrow(segmented_tree_list) > 0) {
+    segmentedPlot <- segmented_tree_list %>%
       mutate("Plot Name" = plot_name,
              X = st_coordinates(.)[, "X"],
              Y = st_coordinates(.)[, "Y"]) %>%
       st_drop_geometry()
     
-    Tree_metrics <- rbind(Tree_metrics, plot_summary) %>%
+    Tree_metrics <- rbind(Tree_metrics, segmentedPlot) %>%
       dplyr::select(`Plot Name`, treeID, DBH.m., HT.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`, `Ht-DBH_Quant`, `CW-DBH_Quant`, flag, Attempt, X, Y)
     
   } else {
@@ -337,7 +341,7 @@ Master_Intermediate_Metrics <- Master_Intermediate_Metrics %>%
 
 # Prepare to save the data
 
-prep_data <- function(df) {
+prep_treeList <- function(df) {
   df %>%
     group_by(`Plot Name`) %>%
     mutate(Unique_treeID = row_number()) %>%
@@ -348,17 +352,19 @@ prep_data <- function(df) {
                   "CW-DBH_ratio", "Ht-DBH_Quant", "CW-DBH_Quant", "X", "Y")
 }
 
-# --- USER SETTINGS ---
+
+# -- User settings --
 # print the max number of segmentation attempts
 print(max(Master_Intermediate_Metrics$Attempt))
 
 # define which attempts to download
-attempts_to_save <- c(0:max(Master_Intermediate_Metrics$Attempt)) # 0 is Initial. Add any numbers from 1-10.
-save_final <- TRUE             # Set to TRUE to save the final Tree_metrics
+save_treeList <- TRUE  # Set to TRUE to save the final Tree_metrics
+save_plotSummary <- TRUE # set to TRUE to save a plot_level summary
+attempts_to_save <- c(0:max(Master_Intermediate_Metrics$Attempt)) # 0 is Initial.
 # ---------------------
 
-# Save Final Metrics
-if(save_final) {
+# Save final tree list 
+if(save_treeList) {
   final_out <- Tree_metrics %>%
     group_by(`Plot Name`) %>% 
     mutate(Unique_treeID = row_number()) %>% 
@@ -369,13 +375,28 @@ if(save_final) {
   write.table(final_out, file.path(outDir, "Forest_Structure_Estimation_Output.csv"), row.names = FALSE, append = TRUE, sep = ",")
 }
 
+# Save plot summary
+if(save_plotSummary) {
+ plotSummary <- Tree_metrics %>%
+    group_by(`Plot Name`) %>%
+    mutate(BA = (pi*(DBH.m.^2))/4) %>%
+    summarize(`DBH (cm)` = mean(DBH.m.*100),
+            `Height (m)` = mean(HT.m.),
+            `CBH (m)` = mean(CBH.m.),
+            `Tree density (trees ha-1)` = round(n()/0.04047),
+            `Basal area (m2 ha-1)` = (sum(BA)/0.04047)) %>%
+    ungroup()
+  
+  write.table(plotSummary, file.path(outDir, "Forest_Structure_plotSummary.csv"), row.names = FALSE, append = TRUE, sep = ",")
+}
+
 #Save Selected Attempts
 for (i in attempts_to_save) {
   attempt_df <- Master_Intermediate_Metrics %>% filter(Attempt == i)
   
   if (nrow(attempt_df) > 0) {
     # Process and Save
-    processed <- prep_data(attempt_df)
+    processed <- prep_treeList(attempt_df)
     file_label <- if(i == 0) "Initial" else paste0("Attempt_", i)
     
     write.table(processed, 
