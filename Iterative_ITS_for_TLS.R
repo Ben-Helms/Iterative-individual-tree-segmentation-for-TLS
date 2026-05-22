@@ -313,10 +313,10 @@ for (file_path in files) {
       mutate("Plot Name" = plot_name,
              X = st_coordinates(.)[, "X"],
              Y = st_coordinates(.)[, "Y"]) %>%
-      st_drop_geometry()
-    
-    Tree_metrics <- rbind(Tree_metrics, segmentedPlot) %>%
+      st_drop_geometry() %>%
       dplyr::select(`Plot Name`, treeID, DBH.m., HT.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`, `Ht-DBH_Quant`, `CW-DBH_Quant`, flag, Attempt, X, Y)
+    
+    Tree_metrics <- rbind(Tree_metrics, segmentedPlot) 
     
   } else {
     message(paste("No trees found for plot:", plot_name, "after filtering. Skipping metrics calculation."))
