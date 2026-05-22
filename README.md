@@ -3,7 +3,7 @@
   <img width="250" height="250" alt="treeSeg_gif" src="https://github.com/user-attachments/assets/df429d94-7544-4ca9-9fa0-628d5c2bce4d" />
 </p>
 
-This is an R-based workflow used to segment individual trees in point cloud data and then calculate forest structure parameters, including diameter at breast height (DBH), tree height (height), canopy base height (CBH), crown width (CW), and tree density. This workflow is designed for LAS files from ground-based LiDAR scanners (i.e., terrestrial and mobile laser scanners), using a bottom-up segmentation approach based on tree bole identification. As such, it achieves the most accurate results when a high density of points is present in the understory. 
+This is an R-based workflow used to segment individual trees in point cloud data and then calculate forest structure parameters, including diameter at breast height (DBH), tree height (height), canopy base height (CBH), crown width (CW), and tree density. This workflow is designed for LAS files from ground-based LiDAR scanners (i.e., terrestrial and mobile laser scanners) and uses a bottom-up segmentation approach based on tree bole identification. As such, it achieves the most accurate results when a high density of points is present in the understory. 
 
 This workflow is unique in that it utilizes multiple rounds of segmentation to reduce errors. Trees that require re-segmentation are identified using empirical cumulative distribution functions (ECDF) for height-to-DBH and crown width-to-DBH ratios built from a subset of reference trees from the US Forest Service Forest Inventory and Analysis (FIA) National Forest Inventory dataset. Segmented trees that require re-segmentation are defined as those with allometries that fall beyond the central 80th percentile of either ECDF. This repository comes with a reference subset of Colorado Front Range ponderosa pine (*Pinus ponderosa*) and Douglas-fir (*Pseudotsuga menziesii*) trees. The reference tree list should be updated to reflect the ecosystem of interest.
 
@@ -78,7 +78,15 @@ This workflow is unique in that it utilizes multiple rounds of segmentation to r
 
   * **X** and **Y** - Geometry columns for each tree's location in reference to the center of the plot. 
    
-    * ***Note*** - A tree list for each segmentation attempt (Initial_attempt through Attempt_10) is also calculated and can be saved as a CSV. Each attempt includes all trees segmented up to the most current attempt (e.g., the tree list for attempt 2 contains all unflagged trees from the initial attempt and attempt 1, and all trees regardless of flag status from attempt 2). 
+    * ***Note*** - A tree list for each segmentation attempt (Initial_attempt through Attempt_10) is also calculated and can be saved as a CSV. Each attempt includes all trees segmented up to the most current attempt (e.g., the tree list for attempt 2 contains all unflagged trees from the initial attempt and attempt 1, and all trees regardless of flag status from attempt 2).
+      
+### Forest_Structure_plotSummary.csv - A CSV file for plot-level overstory forest structure metrics containing the following columns:
+  * **Plot Name** - The name of each plot
+  * **DBH (cm)** - The mean DBH for a plot in centimeters.
+  * **Height (m)** - The mean tree height for each plot in meters.
+  * **CBH (m)** - The canopy base height for each plot in meters, calulated as the mean crown base height.
+  * **Tree density (trees ha-1)** - The tree density for each plot in trees per hectare
+  * **Basal area (m2 ha-1)** - The basal area for each plot in meters squared per hecatre
     
 ## Required packages and justification:
 
