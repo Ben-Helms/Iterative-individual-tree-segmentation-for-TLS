@@ -42,7 +42,7 @@ This workflow is unique in that it utilizes multiple rounds of segmentation to r
 
 ## **Inputs:** 
 
-  1 - A list of LAS files. This repository comes with an example file in the scanInput folder. Be sure to ignore this folder if pushing the project back to the repository because most LAS files are too large to upload properly.  
+  1 - A list of LAS files. This repository comes with an example file in the scanInput folder. Be sure to ignore this folder if pushing the project back to the repository, because most LAS files are too large to upload properly.  
   
   2 - A CSV containing manually collected tree diameter and height data used as the reference data to build the ECDFs for the iterative re-segmentation process. Crown width was estimated using equations from Bechtold (2004). 
 
@@ -81,11 +81,16 @@ This workflow is unique in that it utilizes multiple rounds of segmentation to r
     * ***Note*** - A tree list for each segmentation attempt (Initial_attempt through Attempt_10) is also calculated and can be saved as a CSV. Each attempt includes all trees segmented up to the most current attempt (e.g., the tree list for attempt 2 contains all unflagged trees from the initial attempt and attempt 1, and all trees regardless of flag status from attempt 2).
       
 ### Forest_Structure_plotSummary.csv - A CSV file for plot-level overstory forest structure metrics containing the following columns:
-  * **Plot Name** - The name of each plot
+  * **Plot name** - The exact name of the plot defined at the beginning of the processing loop
+    
   * **DBH (cm)** - The mean DBH for a plot in centimeters.
-  * **Height (m)** - The mean tree height for each plot in meters.
+    
+  * **Height (m)** - The mean tree height for each plot in meters.2
+    
   * **CBH (m)** - The canopy base height for each plot in meters, calculated as the mean crown base height.
+    
   * **Tree density (trees ha-1)** - The tree density for each plot in trees per hectare.
+    
   * **Basal area (m2 ha-1)** - The basal area for each plot in meters squared per hectare.
     
 ## Required packages and justification:
