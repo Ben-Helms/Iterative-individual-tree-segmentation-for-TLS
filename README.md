@@ -85,7 +85,7 @@ This workflow is unique in that it utilizes multiple rounds of segmentation to r
     
   * **DBH (cm)** - The mean DBH for a plot in centimeters.
     
-  * **Height (m)** - The mean tree height for each plot in meters.2
+  * **Height (m)** - The mean tree height for each plot in meters.
     
   * **CBH (m)** - The canopy base height for each plot in meters, calculated as the mean crown base height.
     
