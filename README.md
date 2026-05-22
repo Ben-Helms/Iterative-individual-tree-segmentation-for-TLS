@@ -84,9 +84,9 @@ This workflow is unique in that it utilizes multiple rounds of segmentation to r
   * **Plot Name** - The name of each plot
   * **DBH (cm)** - The mean DBH for a plot in centimeters.
   * **Height (m)** - The mean tree height for each plot in meters.
-  * **CBH (m)** - The canopy base height for each plot in meters, calulated as the mean crown base height.
-  * **Tree density (trees ha-1)** - The tree density for each plot in trees per hectare
-  * **Basal area (m2 ha-1)** - The basal area for each plot in meters squared per hecatre
+  * **CBH (m)** - The canopy base height for each plot in meters, calculated as the mean crown base height.
+  * **Tree density (trees ha-1)** - The tree density for each plot in trees per hectare.
+  * **Basal area (m2 ha-1)** - The basal area for each plot in meters squared per hectare.
     
 ## Required packages and justification:
 
