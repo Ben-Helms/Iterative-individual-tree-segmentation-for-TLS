@@ -216,7 +216,7 @@ for (file_path in files) {
     
     # Filter las to only include flagged trees 
     las_to_resegment <- filter_poi(current_segmentedLAS, treeID %in% flagged_trees_next_round$treeID)
-
+    
     # Inventory/Segmentation - tryCatch is used to keep the for loop from stopping if no trees are found or if the point cloud is too thin to resegment
     inventory_flagged <-  tryCatch(
       {
