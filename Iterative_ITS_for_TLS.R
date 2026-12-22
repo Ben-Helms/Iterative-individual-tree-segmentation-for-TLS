@@ -1,7 +1,7 @@
 #==========================================================================================#
 # Individual Tree Segmentation for TLS data via Spanner 
 # Author - Benjamin Helms
-# last edited 5-8-2026
+# last edited 12-22-2026
 #==========================================================================================#
 
 # Load Packages 
@@ -14,8 +14,8 @@ outDir <- "treeData" # Add output filepath for tree data
 # Get List of LAS Files  
 files <- list.files(pattern = ".las", path = inDir, full.names = TRUE)
 
-# set plot size parameters. Defult is 1/10th acre 
-plotRadius <- 11.34
+# set plot size parameters in meters
+plotRadius <- 16.5
 clipRadius <- plotRadius + 5 # Clip the point cloud to a radius that is larger than the plot size to keep all crown points. 
 
 # Build data frames 
@@ -25,14 +25,16 @@ Tree_metrics <- data.frame()
 # Build master list for all re-segmentation attempts
 All_Intermediate_Metrics_List <- list()
 
-# Build empirical cumulative distribution function for height-DBH ratio
-FIA_predictions <- read.csv("D:/Input/FIA_Prediction_Data.csv") %>% # found in the RProject. Can use your own data if desired
+# Build empirical cumulative distribution function for height-DBH ratio - based on CO mixed conifer data.
+FIA_predictions <- read.csv("FIA_data/trueMixed_FIA_Prediction_Data.csv") %>% # found in the RProject. Can use your own data if desired
   mutate(
     DBH.m. = DIA*0.0254,
     HT_DBH_Ratio = HT.m./DBH.m.,
     CW.m. = case_when(
-      SPCD == 122 ~ (2.3089 + 1.1388 * DIA - 0.0089 * DIA^2)*0.3048,
-      SPCD == 202 ~ (5.7753 + 1.0639 * DIA - 0.0109 * DIA^2)*0.3048),
+      SPCD == 122 ~ (2.3089 + (1.1388 * DIA) + (-0.0089 * DIA^2))*0.3048,
+      SPCD == 202 ~ (5.7753 + (1.0639 * DIA) + (-0.0109 * DIA^2))*0.3048,
+      SPCD == 93 ~ (5.1218 + (0.5547*DIA))*0.3048,
+      SPCD == 746 ~ (2.5515 + (1.2029*DIA))*0.3048),
     CW_DBH_Ratio = CW.m./DBH.m.) 
 
 # Build height-DBH ECDF
@@ -45,8 +47,11 @@ plot(ecdf_CW_DBH)
 
 # Find the 90th and 10th percentiles
 Tenth_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.10, na.rm = TRUE)
+Fiftith_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.50, na.rm = TRUE)
 Nintyth_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.90, na.rm = TRUE)
+
 Tenth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.10, na.rm = TRUE)
+Fiftith_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.50, na.rm = TRUE)
 Nintyth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.90, na.rm = TRUE)
 
 #======================================================================================================#
@@ -54,36 +59,38 @@ Nintyth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs
 # Start tree extraction for loop 
 for (file_path in files) {
   
+  start <- Sys.time() 
+  
   # Extract plot name, will need to change given your plot names
   plot_name <- tools::file_path_sans_ext(basename(file_path))
-  plot_name <- sub("_C_\\d+.*$", "", plot_name) # subject to change depening on plot name
   
   # Read LAS file
   las <- readTLS(file_path)
   
   # Clip, Thin, Classify Ground, Normalize, and Filter Noise
   las <- clip_circle(las, x = 0, y = 0, radius = clipRadius) # Clipped beyond the plot radius to avoid cutting tree crowns. 
-  las_thin <- decimate_points(las, random_per_voxel(res = 1, n = 2500))
-  las_thin <- classify_ground(las_thin, csf(sloop_smooth = FALSE, class_threshold = 0.1,
-                                            cloth_resolution = 0.01, rigidness = 1L,
+  las_thin <- decimate_points(las, random_per_voxel(res = 1, n = 1500))
+  las_thin <- classify_ground(las_thin, csf(sloop_smooth = TRUE, class_threshold = 0.1,
+                                            cloth_resolution = 0.1, rigidness = 1L,
                                             iterations = 500L, time_step = 0.3))
   las_norm <- normalize_height(las_thin, tin())
   las_norm <- classify_noise(las_norm, ivf(0.25, 3))
   las_norm <- filter_poi(las_norm, Classification != LASNOISE)
+  las_norm <- filter_poi(las_norm, Z > 0.25)
   
   # Initial inventory/segmentation - get tree locations and radii via spanner
   inventory <- get_raster_eigen_treelocs(
     las = las_norm,
     res = 0.05,
     pt_spacing = 0.0254,
-    dens_threshold = .2,
+    dens_threshold = .20,
     neigh_sizes = c(0.333, 0.166, 0.5),
     eigen_threshold = 0.6666,
-    grid_slice_min = 1.3,
-    grid_slice_max = 1.8,
-    minimum_polygon_area = 0.02,
+    grid_slice_min = 0.667,
+    grid_slice_max = 2.0,
+    minimum_polygon_area = 0.0175,
     cylinder_fit_type = "ransac",
-    max_dia = 1.0,
+    max_dia = 0.75,
     SDvert = 0.25,
     n_best = 25,
     n_pts = 20,
@@ -97,15 +104,15 @@ for (file_path in files) {
     las = las_norm,
     tree.locations = inventory,
     k = 50,
-    distance.threshold = .5,
+    distance.threshold = 0.429,
     use.metabolic.scale = FALSE,
-    ptcloud_slice_min = 1.3,
-    ptcloud_slice_max = 1.8,
+    ptcloud_slice_min = 0.50,
+    ptcloud_slice_max = 2.0,
     subsample.graph = 0.1,
     return.dense = FALSE
   )
   
-  # Filter trees within plot radius (11.34m)
+  # Filter trees within plot radius (16.5)
   inventory <- inventory %>% 
     mutate(dist.m. = sqrt(st_coordinates(.)[, "X"]^2 + st_coordinates(.)[, "Y"]^2)) %>%
     filter(dist.m. <= plotRadius)
@@ -120,7 +127,7 @@ for (file_path in files) {
   
   # Remove saplings before flagging, standardize all metric names for consistency, and create initial_tree_metrics data frame, calculate flags, and assign Attempt = 0
   initial_tree_metrics <- tree_metrics %>%
-    filter(height >= 1.37 & diameter >= 0.127) %>%
+    filter(height >= 1.37) %>%
     rename("treeID" = "TreeID",  
            HT.m. = height, 
            DBH.m. = diameter, 
@@ -155,9 +162,9 @@ for (file_path in files) {
   
   # Start while loop for re-segmentation 
   
-  max_attempts <- 10
+  max_attempts <- 3
   attempt <- 1
-  consecutive_failure_count <- 0
+  consecutive_failure_count <- 0 # attempts start a zero
   
   while(TRUE) {
     
@@ -200,7 +207,7 @@ for (file_path in files) {
       break
     }
     
-    # Stop condition C: 10 attempts reached
+    # Stop condition C: 3 attempts reached
     if (attempt >= max_attempts) {
       cat(paste("Maximum attempts (", max_attempts, ") reached. Stopping.\n"))
       segmented_tree_list <- bind_rows(segmented_tree_list, flagged_trees_next_round)
@@ -217,20 +224,21 @@ for (file_path in files) {
           las = las_to_resegment,
           res = 0.05,
           pt_spacing = 0.0254,
-          dens_threshold = .02,
+          dens_threshold = .20,
           neigh_sizes = c(0.333, 0.166, 0.5),
           eigen_threshold = 0.6666,
-          grid_slice_min = 0.6666,
-          grid_slice_max = 2,
-          minimum_polygon_area = 0.025,
+          grid_slice_min = 0.667,
+          grid_slice_max = 2.0,
+          minimum_polygon_area = 0.0175,
           cylinder_fit_type = "ransac",
-          max_dia = 0.5,
+          max_dia = 0.75,
           SDvert = 0.25,
           n_best = 25,
-          n_pts = 25,
+          n_pts = 20,
           inliers = 0.9,
           conf = 0.99,
-          max_angle = 20)
+          max_angle = 20
+        )
       },
       error = function(e) {
         message("Segmentation fail for", plot_name)
@@ -249,10 +257,10 @@ for (file_path in files) {
       las = las_to_resegment,
       tree.locations = inventory_flagged,
       k = 50,
-      distance.threshold = .5,
+      distance.threshold = 0.429,
       use.metabolic.scale = FALSE,
-      ptcloud_slice_min = 1.3,
-      ptcloud_slice_max = 1.8,
+      ptcloud_slice_min = 0.50,
+      ptcloud_slice_max = 2.0,
       subsample.graph = 0.1,
       return.dense = FALSE
     )
@@ -280,7 +288,6 @@ for (file_path in files) {
         Attempt = attempt
       ) %>%
       filter(HT.m. >= 1.37) %>%
-      filter(DBH.m. >= .127) %>%
       rename("treeID" = "TreeID")
     
     # Combine all trees evaluated in this attempt (both good & flagged) with the finalized trees
@@ -307,14 +314,19 @@ for (file_path in files) {
     
   } # End of while loop
   
+  end <- Sys.time() 
+  
   # Store individual tree metrics
   if (nrow(segmented_tree_list) > 0) {
     segmentedPlot <- segmented_tree_list %>%
       mutate("Plot Name" = plot_name,
              X = st_coordinates(.)[, "X"],
-             Y = st_coordinates(.)[, "Y"]) %>%
+             Y = st_coordinates(.)[, "Y"],
+             dist.m. = sqrt((X)^2 + (Y)^2),
+             time_s = as.numeric(difftime(end, start, units = "secs"))) %>%
+      filter(dist.m. <= plotRadius) %>%
       st_drop_geometry() %>%
-      dplyr::select(`Plot Name`, treeID, DBH.m., HT.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`, `Ht-DBH_Quant`, `CW-DBH_Quant`, flag, Attempt, X, Y)
+      dplyr::select(`Plot Name`, treeID, DBH.m., HT.m., CBH.m., CW.m., `Ht-DBH_ratio`, `CW-DBH_ratio`, `Ht-DBH_Quant`, `CW-DBH_Quant`, flag, Attempt, X, Y, time_s)
     
     Tree_metrics <- rbind(Tree_metrics, segmentedPlot) 
     
@@ -349,7 +361,7 @@ prep_treeList <- function(df) {
     ungroup() %>%
     dplyr::select("Plot Name", "Unique_treeID", "flag", "Attempt", 
                   "HT.m.", "DBH.m.", "CBH.m.", "CW.m.", "Ht-DBH_ratio", 
-                  "CW-DBH_ratio", "Ht-DBH_Quant", "CW-DBH_Quant", "X", "Y")
+                  "CW-DBH_ratio", "Ht-DBH_Quant", "CW-DBH_Quant", "X", "Y", "time_s")
 }
 
 
@@ -358,8 +370,8 @@ prep_treeList <- function(df) {
 print(max(Master_Intermediate_Metrics$Attempt))
 
 # define which attempts to download
-save_treeList <- TRUE  # Set to TRUE to save the final Tree_metrics
-save_plotSummary <- TRUE # set to TRUE to save a plot_level summary
+save_treeList <- TRUE  # set to TRUE to save the final Tree_metrics
+save_plotSummary <- FALSE # set to TRUE to save a plot_level summary
 attempts_to_save <- c(0:max(Master_Intermediate_Metrics$Attempt)) # 0 is Initial.
 # ---------------------
 
