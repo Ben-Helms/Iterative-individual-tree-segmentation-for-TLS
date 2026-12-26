@@ -47,11 +47,9 @@ plot(ecdf_CW_DBH)
 
 # Find the 90th and 10th percentiles
 Tenth_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.10, na.rm = TRUE)
-Fiftith_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.50, na.rm = TRUE)
 Nintyth_percent_threshold_HT_DBH <- quantile(FIA_predictions$HT_DBH_Ratio, probs = 0.90, na.rm = TRUE)
 
 Tenth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.10, na.rm = TRUE)
-Fiftith_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.50, na.rm = TRUE)
 Nintyth_percent_threshold_CW_DBH <- quantile(FIA_predictions$CW_DBH_Ratio, probs = 0.90, na.rm = TRUE)
 
 #======================================================================================================#
